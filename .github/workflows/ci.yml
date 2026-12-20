@@ -49,7 +49,7 @@ jobs:
         run: |
           # renovate: datasource=crate depName=cargo-audit
           cargo install --locked cargo-audit --version 0.22.2
-          cargo audit
+          cargo audit --deny warnings
 
   test:
     name: Test (${{ matrix.os }})
