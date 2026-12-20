@@ -3,7 +3,7 @@
 //! `tests/fixtures/missing_json`, `data-merge` over a copy of
 //! `tests/fixtures/data_merge` fed `tests/golden/data_merge/input.json`.
 
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -25,12 +25,12 @@ fn run(root: &Path, args: &[&str], stdin: &str) -> (i32, String, String) {
         .stderr(Stdio::piped())
         .spawn()
         .expect("binary runs");
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(stdin.as_bytes())
-        .unwrap();
+    // A command that refuses its arguments exits before it reads stdin, and
+    // the write then fails with a broken pipe; its exit code tells the test.
+    match child.stdin.take().unwrap().write_all(stdin.as_bytes()) {
+        Err(e) if e.kind() == ErrorKind::BrokenPipe => {}
+        result => result.unwrap(),
+    }
     let out = child.wait_with_output().unwrap();
     (
         out.status.code().unwrap_or(-1),
@@ -219,6 +219,18 @@ fn data_merge_refuses_a_key_holding_a_dot() {
 fn data_merge_reads_json_only() {
     let p = Project::new("text");
     let (code, _, err) = p.merge(&[], r#"{"ru":{"title":"x"}}"#);
+    assert_eq!(code, 2);
+    assert!(err.contains("-f json"), "{err}");
+    assert_eq!(p.read("ru.yml"), fixture_locale("ru.yml"));
+}
+
+// More than a pipe buffer holds, so the write is still blocked when the
+// binary exits: the broken pipe that a short input gets only by chance.
+#[test]
+fn data_merge_refuses_text_before_reading_a_large_input() {
+    let p = Project::new("text-large");
+    let input = format!(r#"{{"ru":{{"title":"{}"}}}}"#, "x".repeat(1 << 20));
+    let (code, _, err) = p.merge(&[], &input);
     assert_eq!(code, 2);
     assert!(err.contains("-f json"), "{err}");
     assert_eq!(p.read("ru.yml"), fixture_locale("ru.yml"));
