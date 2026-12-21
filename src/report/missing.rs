@@ -6,7 +6,7 @@ use super::{KeyRow, Outcome, Reason, put, render_table};
 use crate::config::{Config, IgnoreType};
 use crate::data::load::{Leaf, LocaleTree, Store};
 use crate::pattern::PatternSet;
-use crate::plural::{depluralize_key, required_categories};
+use crate::plural::{EXPLICIT_0_1, depluralize_key, required_categories};
 use crate::used::UsedKeys;
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -39,7 +39,9 @@ fn locale_key_missing(store: &Store, ignore: &PatternSet, locale: &str, key: &st
 }
 
 /// The leaves of `source` that `locale` lacks, sorted, each with its
-/// depluralized key. `ignore` is `locale`'s `ignore_missing` set.
+/// depluralized key. `ignore` is `locale`'s `ignore_missing` set. An explicit
+/// `"0"` or `"1"` of a plural that `locale` also has is not missing (accepted
+/// diff 36).
 ///
 /// ref: missing_keys.rb#missing_diff_tree
 pub(crate) fn diff_leaves<'s>(
@@ -49,9 +51,24 @@ pub(crate) fn diff_leaves<'s>(
     locale: &str,
 ) -> impl Iterator<Item = (String, &'s Leaf)> {
     let base = store.tree(&store.base_locale);
+    let target = store.tree(locale);
     source.sorted_keys().into_iter().filter_map(move |leaf| {
+        if target.is_some_and(|target| optional_explicit_form(&leaf.key, source, target)) {
+            return None;
+        }
         let key = depluralize_key(&leaf.key, Some(source), base);
         locale_key_missing(store, ignore, locale, &key).then_some((key, leaf))
+    })
+}
+
+/// i18n uses the plural category when a node has no `"0"` or `"1"`. The `other`
+/// form tells a plural from a plain map whose keys are `0` and `1`.
+fn optional_explicit_form(key: &str, source: &LocaleTree, target: &LocaleTree) -> bool {
+    key.rsplit_once('.').is_some_and(|(node, form)| {
+        EXPLICIT_0_1.contains(&form)
+            && [source, target]
+                .iter()
+                .all(|tree| tree.is_plural_node(node) && tree.has_key(&format!("{node}.other")))
     })
 }
 

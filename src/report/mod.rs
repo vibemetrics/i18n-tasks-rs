@@ -73,7 +73,14 @@ pub enum Reason {
     Interpolations {
         variables: Vec<String>,
         base_locale: String,
+        /// The base plural form that a `one` or `"1"` form is compared with.
+        /// Absent for a key that is compared with the same base key.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        base_form: Option<&'static str>,
         base_variables: Vec<String>,
+        /// The counts up to 200 that the form names, present with `base_form`.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        one_counts: Vec<u32>,
     },
     /// `check-reserved-interpolations`: variable *names*, without the braces,
     /// that collide with `RESERVED_KEYS`.
@@ -93,10 +100,13 @@ impl Reason {
             Reason::Interpolations {
                 variables,
                 base_locale,
+                base_form,
                 base_variables,
+                ..
             } => format!(
-                "{locale} has {}, {base_locale} has {}",
+                "{locale} has {}, {base_locale}{} has {}",
                 variable_list(variables),
+                base_form.map_or_else(String::new, |form| format!(" {form}")),
                 variable_list(base_variables)
             ),
             Reason::Reserved { names } => names.join(", "),

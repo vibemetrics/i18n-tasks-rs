@@ -142,7 +142,9 @@ fix, not a refinement.
 `eval`s it, because those files contain lambdas. It powers
 `missing --types plural` only.
 
-**Decision.** Embed a static CLDR plural-category table (`src/plural.rs`).
+**Decision.** Embed a static CLDR plural-category table (`src/plural.rs`). The
+same file has the counts that `one` names per locale, for the interpolation
+check (accepted diff 36).
 
 ### B8. Destructive write behaviour
 
