@@ -83,22 +83,40 @@ pub fn required_categories(locale: &str) -> Option<&'static [&'static str]> {
 /// for the languages that start again after each hundred: Slovenian `one` is 1
 /// and 101.
 ///
-/// The rules are those of rails-i18n 8.1.2. A locale it has no file for uses
-/// the English rule, because a Rails app falls back to English for it.
+/// The rules are those of rails-i18n 8.1.2. A regional locale it has no rule
+/// for uses its language's rule, and any other uses the English one, as i18n's
+/// fallbacks do.
 pub fn one_counts(locale: &str) -> Vec<u32> {
-    let rule: fn(u32) -> bool = match locale {
+    let language = locale.split('-').next().unwrap_or(locale);
+    let rule = [locale, &alternate_locale(locale), language]
+        .into_iter()
+        .find_map(one_rule)
+        .unwrap_or(|n| n == 1);
+    (0..=200).filter(|&n| rule(n)).collect()
+}
+
+/// `None` where `one` names only the number 1, as in English.
+fn one_rule(locale: &str) -> Option<fn(u32) -> bool> {
+    Some(match locale {
         "az" | "fa" | "id" | "ja" | "km" | "kn" | "ko" | "lo" | "ms" | "pap-AW" | "pap-CW"
         | "th" | "vi" | "wo" | "zh-CN" | "zh-HK" | "zh-TW" | "zh-YUE" => |_| false,
         "be" | "bs" | "hr" | "is" | "lt" | "lv" | "mk" | "ru" | "sr" | "uk" => {
             |n| n % 10 == 1 && n % 100 != 11
         }
-        "fr" | "fr-CA" | "fr-CH" | "fr-FR" | "hi" | "hi-IN" | "mg" | "ml" | "mr-IN" | "or"
-        | "pa" | "tl" => |n| n <= 1,
+        "fr" | "hi" | "mg" | "ml" | "mr-IN" | "or" | "pa" | "tl" => |n| n <= 1,
         "gd" => |n| n == 1 || n == 11,
         "hsb" | "sl" => |n| n % 100 == 1,
-        _ => |n| n == 1,
-    };
-    (0..=200).filter(|&n| rule(n)).collect()
+        _ => return None,
+    })
+}
+
+/// True when i18n can do without a `"0"` or `"1"` in `node`, because both
+/// locales have it as a plural with an `other`. The `other` tells a plural from
+/// a plain map whose keys are `0` and `1`.
+pub fn explicit_forms_optional(node: &str, a: &LocaleTree, b: &LocaleTree) -> bool {
+    [a, b]
+        .iter()
+        .all(|tree| tree.is_plural_node(node) && tree.has_key(&format!("{node}.other")))
 }
 
 /// ref: missing_keys.rb#alternate_locale_from — `pt-br` also tries `pt-BR`.
@@ -160,6 +178,9 @@ mod tests {
         assert_eq!(one_counts("sl"), [1, 101]);
         assert_eq!(one_counts("gd"), [1, 11]);
         assert_eq!(one_counts("ja"), [] as [u32; 0]);
+        assert_eq!(one_counts("sr-Latn"), one_counts("sr"));
+        assert_eq!(one_counts("fr-be"), [0, 1]);
+        assert_eq!(one_counts("zh-cn"), [] as [u32; 0]);
         for locale in ["en", "de", "ar", "pl", "cs", "ro", "sq", "zh"] {
             assert_eq!(one_counts(locale), [1], "{locale}");
         }

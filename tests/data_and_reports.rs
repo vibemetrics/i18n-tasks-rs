@@ -842,7 +842,9 @@ fn a_one_that_names_more_than_1_needs_the_variables_of_english_other() {
 #[test]
 fn a_zero_form_takes_0_from_a_french_one() {
     for zero in ["zero", "'0'"] {
-        let forms = format!("{zero}: 'Rien', one: 'Jour (%{{r}})', other: '%{{count}} x (%{{r}})'");
+        let forms = format!(
+            "{zero}: 'Rien (%{{r}})', one: 'Jour (%{{r}})', other: '%{{count}} x (%{{r}})'"
+        );
         assert_eq!(plural_rows(EN_DAYS, "fr", &forms), vec![], "{zero}");
     }
 }
@@ -856,6 +858,62 @@ fn an_explicit_1_names_only_1_in_every_locale() {
         plural_rows(EN_DAYS, "ru", &node("x")),
         vec![fault("n.1", "one", &[1])]
     );
+}
+
+#[test]
+fn an_explicit_0_names_only_0_and_follows_english_other() {
+    let node = |explicit: &str| {
+        format!("'0': '{explicit}', one: 'x (%{{r}})', other: '%{{count}} x (%{{r}})'")
+    };
+    for explicit in ["Rien (%{r})", "%{count} x (%{r})"] {
+        assert_eq!(plural_rows(EN_DAYS, "fr", &node(explicit)), vec![]);
+    }
+    assert_eq!(
+        plural_rows(EN_DAYS, "fr", &node("Rien %{typo}")),
+        vec![fault("n.0", "other", &[0])]
+    );
+}
+
+#[test]
+fn an_explicit_form_follows_the_same_english_form_when_english_has_it() {
+    let en = "'1': 'Only %{name}', one: '%{count} x', other: '%{count} x'";
+    let node =
+        |explicit: &str| format!("'1': '{explicit}', one: '%{{count}} x', other: '%{{count}} x'");
+    assert_eq!(plural_rows(en, "de", &node("Nur %{name}")), vec![]);
+    assert_eq!(
+        plural_rows(en, "de", &node("Nur")),
+        vec![("n.1".to_string(), None, vec![])]
+    );
+}
+
+#[test]
+fn an_explicit_1_follows_english_other_when_english_has_no_one() {
+    let node = |explicit: &str| format!("'1': '{explicit}', other: '%{{count}} x'");
+    assert_eq!(plural_rows("other: '%{count} x'", "ja", &node("x")), vec![]);
+    assert_eq!(
+        plural_rows("other: '%{count} x'", "ja", &node("x %{typo}")),
+        vec![fault("n.1", "other", &[1])]
+    );
+}
+
+#[test]
+fn an_empty_explicit_0_does_not_take_0_from_a_french_one() {
+    assert_eq!(
+        plural_rows(
+            EN_DAYS,
+            "fr",
+            "'0': , one: 'x (%{r})', other: '%{count} x (%{r})'"
+        ),
+        vec![fault("n.one", "other", &[0, 1])]
+    );
+}
+
+#[test]
+fn plural_rows_come_in_key_order() {
+    let en = "few: 'x', one: 'x', other: '%{count} x'";
+    let ru = "'0': '%{a}', '1': '%{a}', few: '%{a}', one: '%{a}', other: '%{a}'";
+    let keys: Vec<String> = plural_rows(en, "ru", ru).into_iter().map(|r| r.0).collect();
+    assert_eq!(keys, ["n.0", "n.1", "n.few", "n.one", "n.other"]);
 }
 
 #[test]

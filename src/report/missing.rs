@@ -6,7 +6,7 @@ use super::{KeyRow, Outcome, Reason, put, render_table};
 use crate::config::{Config, IgnoreType};
 use crate::data::load::{Leaf, LocaleTree, Store};
 use crate::pattern::PatternSet;
-use crate::plural::{EXPLICIT_0_1, depluralize_key, required_categories};
+use crate::plural::{EXPLICIT_0_1, depluralize_key, explicit_forms_optional, required_categories};
 use crate::used::UsedKeys;
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -61,14 +61,9 @@ pub(crate) fn diff_leaves<'s>(
     })
 }
 
-/// i18n uses the plural category when a node has no `"0"` or `"1"`. The `other`
-/// form tells a plural from a plain map whose keys are `0` and `1`.
 fn optional_explicit_form(key: &str, source: &LocaleTree, target: &LocaleTree) -> bool {
     key.rsplit_once('.').is_some_and(|(node, form)| {
-        EXPLICIT_0_1.contains(&form)
-            && [source, target]
-                .iter()
-                .all(|tree| tree.is_plural_node(node) && tree.has_key(&format!("{node}.other")))
+        EXPLICIT_0_1.contains(&form) && explicit_forms_optional(node, source, target)
     })
 }
 

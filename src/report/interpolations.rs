@@ -8,7 +8,7 @@
 use super::{KeyRow, Outcome, Reason, render_table};
 use crate::config::{Config, IgnoreType};
 use crate::data::load::{LocaleTree, Store, Value};
-use crate::plural::one_counts;
+use crate::plural::{EXPLICIT_0_1, explicit_forms_optional, one_counts};
 use serde::Serialize;
 use std::collections::BTreeSet;
 
@@ -90,8 +90,8 @@ impl InterpolationReport {
 }
 
 /// Compares the variable set per key, base locale against each other locale.
-/// The `one` and `"1"` forms of a base plural follow the locale's plural
-/// rule instead (accepted diff 36).
+/// The `one` of a base plural, and a `"0"` or `"1"` that the base does not
+/// have, follow the locale's plural rule instead (accepted diff 36).
 ///
 /// ref: interpolations.rb#inconsistent_interpolations
 pub fn inconsistent(cfg: &Config, store: &Store, locales: &[String]) -> InterpolationReport {
@@ -109,129 +109,130 @@ pub fn inconsistent(cfg: &Config, store: &Store, locales: &[String]) -> Interpol
         .filter(|l| *l != base)
         .filter_map(|l| Some((l, store.tree(l)?)))
         .collect();
-    let mut report = |locale: &str, key: &str, value: &str, reason: Reason| {
-        rows.push(KeyRow {
-            locale: locale.to_string(),
-            key: key.to_string(),
-            value: Some(value.to_string()),
-            reason: Some(reason),
-        });
+    let mut check = |key: &str, fault: &dyn Fn(&str, &LocaleTree, &Vars) -> Option<Fault>| {
+        if ignore.is_match(key) {
+            return;
+        }
+        for (locale, tree) in &others {
+            let Some(value) = string_at(tree, key) else {
+                continue;
+            };
+            let vars = variable_set(value);
+            if let Some(fault) = fault(locale, tree, &vars) {
+                rows.push(KeyRow {
+                    locale: (*locale).clone(),
+                    key: key.to_string(),
+                    value: Some(value.to_string()),
+                    reason: Some(Reason::Interpolations {
+                        variables: owned(&vars),
+                        base_locale: base.clone(),
+                        base_form: fault.base_form,
+                        base_variables: fault.base_variables,
+                        one_counts: fault.counts,
+                    }),
+                });
+            }
+        }
     };
     for leaf in base_tree.sorted_keys() {
         let Some(value) = string_at(base_tree, &leaf.key) else {
             continue;
         };
-        let plural = leaf
-            .key
-            .rsplit_once('.')
-            .and_then(|(node, form)| Some((node, form, BasePlural::at(base_tree, node)?)));
-        match plural {
-            Some((node, "one", plural)) => {
-                for form in ["1", "one"] {
-                    let key = format!("{node}.{form}");
-                    if ignore.is_match(&key) {
-                        continue;
-                    }
-                    for (locale, tree) in &others {
-                        if let Some(value) = string_at(tree, &key)
-                            && let Some(reason) = plural.fault(base, locale, tree, node, form)
-                        {
-                            report(locale, &key, value, reason);
-                        }
-                    }
-                }
+        let (node, form) = leaf.key.rsplit_once('.').unwrap_or(("", &leaf.key));
+        let plural = BasePlural::at(base_tree, node);
+        match (&plural, form) {
+            (Some(plural), "one") if plural.one.is_some() => {
+                check(&leaf.key, &|locale, tree, vars| {
+                    plural.fault(vars, counts_of_one(locale, tree, node))
+                });
             }
-            Some((_, "1", _)) => {}
             _ => {
-                if ignore.is_match(&leaf.key) {
+                let base_vars = variable_set(value);
+                check(&leaf.key, &|_, _, vars| {
+                    (*vars != base_vars).then(|| Fault {
+                        base_form: None,
+                        base_variables: owned(&base_vars),
+                        counts: Vec::new(),
+                    })
+                });
+            }
+        }
+        if let (Some(plural), "other") = (&plural, form) {
+            for (count, form) in (0..).zip(EXPLICIT_0_1) {
+                let key = format!("{node}.{form}");
+                if base_tree.has_key(&key) {
                     continue;
                 }
-                let base_vars = variable_set(value);
-                for (locale, tree) in &others {
-                    let Some(value) = string_at(tree, &leaf.key) else {
-                        continue;
-                    };
-                    let vars = variable_set(value);
-                    if vars != base_vars {
-                        let reason = Reason::Interpolations {
-                            variables: owned(&vars),
-                            base_locale: base.clone(),
-                            base_form: None,
-                            base_variables: owned(&base_vars),
-                            one_counts: Vec::new(),
-                        };
-                        report(locale, &leaf.key, value, reason);
-                    }
-                }
+                check(&key, &|_, tree, vars| {
+                    explicit_forms_optional(node, base_tree, tree)
+                        .then(|| plural.fault(vars, vec![count]))
+                        .flatten()
+                });
             }
         }
     }
+    // Stable, so the locales of one key keep their order.
+    rows.sort_by(|a, b| a.key.cmp(&b.key));
     InterpolationReport {
         rows,
         title: "Inconsistent interpolations".into(),
     }
 }
 
-/// The variables of a base plural node that has a `one` and an `other`.
+type Vars<'a> = BTreeSet<&'a str>;
+
+struct Fault {
+    base_form: Option<&'static str>,
+    base_variables: Vec<String>,
+    counts: Vec<u32>,
+}
+
+/// The variables of a base node that has an `other`.
 struct BasePlural<'a> {
-    one: BTreeSet<&'a str>,
-    other: BTreeSet<&'a str>,
+    one: Option<Vars<'a>>,
+    other: Vars<'a>,
 }
 
 impl<'a> BasePlural<'a> {
     fn at(tree: &'a LocaleTree, node: &str) -> Option<Self> {
         let form = |form: &str| string_at(tree, &format!("{node}.{form}")).map(variable_set);
         Some(Self {
-            one: form("one")?,
+            one: form("one"),
             other: form("other")?,
         })
     }
 
-    /// Why the `one` or `"1"` form of `node` cannot stand in `locale`.
+    /// Why a form with `vars` cannot stand for `counts`.
     ///
-    /// A form that names only the number 1 may follow either base form, and may
-    /// leave `%{count}` to the grammar. A form that names more counts stands
-    /// where the base locale says `other`.
-    fn fault(
-        &self,
-        base: &str,
-        locale: &str,
-        tree: &LocaleTree,
-        node: &str,
-        form: &str,
-    ) -> Option<Reason> {
-        let vars = variable_set(string_at(tree, &format!("{node}.{form}"))?);
-        let one_counts = if form == "1" {
-            vec![1]
-        } else {
-            counts_of_one(locale, tree, node)
-        };
-        let (base_form, base_vars) = match one_counts[..] {
-            [] => return None,
-            [1] => ("one", &self.one),
+    /// A form that names one number only may leave `%{count}` to the grammar.
+    /// A form that names more counts stands where the base locale says `other`.
+    fn fault(&self, vars: &Vars, counts: Vec<u32>) -> Option<Fault> {
+        let (base_form, base_vars) = match (&counts[..], &self.one) {
+            ([], _) => return None,
+            ([1], Some(one)) => ("one", one),
             _ => ("other", &self.other),
         };
-        let accepted = vars == self.other
-            || base_form == "one"
-                && (vars == self.one || vars.iter().eq(self.one.iter().filter(|v| **v != COUNT)));
-        (!accepted).then(|| Reason::Interpolations {
-            variables: owned(&vars),
-            base_locale: base.to_string(),
+        let without_count = || base_vars.iter().filter(|v| **v != COUNT);
+        let accepted = *vars == self.other
+            || vars == base_vars
+            || counts.len() == 1 && vars.iter().eq(without_count());
+        (!accepted).then(|| Fault {
             base_form: Some(base_form),
             base_variables: owned(base_vars),
-            one_counts,
+            counts,
         })
     }
 }
 
-/// i18n answers a count of 0 from a `zero` or `"0"` form before it asks the
-/// plural rule. It marks the `zero` shortcut as deprecated (ruby-i18n#629); if
-/// i18n removes it, `zero` must go from here too.
+/// i18n answers a count of 0 from a `zero` form, even an empty one, or from a
+/// `"0"` that is not empty, before it asks the plural rule. It marks the `zero`
+/// shortcut as deprecated (ruby-i18n#629); if i18n removes it, `zero` must go
+/// from here too.
 fn counts_of_one(locale: &str, tree: &LocaleTree, node: &str) -> Vec<u32> {
     let mut counts = one_counts(locale);
-    if ["zero", "0"]
-        .iter()
-        .any(|form| tree.has_key(&format!("{node}.{form}")))
+    let explicit = tree.get(&format!("{node}.0"));
+    if tree.has_key(&format!("{node}.zero"))
+        || explicit.is_some_and(|leaf| !matches!(leaf.value, Value::Nil))
     {
         counts.retain(|&n| n != 0);
     }
