@@ -914,6 +914,8 @@ whose `one` and `other` are both strings:
 The rules are those of rails-i18n 8.1.2 (`plural.rs#one_counts`). A row of a
 `one` or `"1"` form has two more fields in `reason`: `base_form`, the base form
 it was compared with, and `one_counts`, the counts up to 200 that the form names.
+The text output names the base form too: `ru has no variables, en other has
+%{count}`. The text of all other rows does not change.
 
 **Here, `missing` and `translate-missing`.** A `"0"` or `"1"` is not reported
 when its node is a plural node with an `other` form in both locales. In any other
