@@ -79,6 +79,48 @@ pub fn required_categories(locale: &str) -> Option<&'static [&'static str]> {
     None
 }
 
+/// The counts from 0 to 200 that a `one` form names in `locale`. 200 is enough
+/// for the languages that start again after each hundred: Slovenian `one` is 1
+/// and 101.
+///
+/// The rules are those of rails-i18n 8.1.2. A regional locale it has no rule
+/// for uses its language's rule, and any other uses the English one, as i18n's
+/// fallbacks do.
+pub fn one_counts(locale: &str) -> Vec<u32> {
+    let language = locale.split('-').next().unwrap_or(locale);
+    let rule = [locale, &alternate_locale(locale), language]
+        .into_iter()
+        .find_map(one_rule)
+        .unwrap_or(|n| n == 1);
+    (0..=200).filter(|&n| rule(n)).collect()
+}
+
+/// `None` where `one` names only the number 1, as in English.
+fn one_rule(locale: &str) -> Option<fn(u32) -> bool> {
+    Some(match locale {
+        "az" | "fa" | "id" | "ja" | "km" | "kn" | "ko" | "lo" | "ms" | "pap-AW" | "pap-CW"
+        | "th" | "vi" | "wo" | "zh-CN" | "zh-HK" | "zh-TW" | "zh-YUE" => |_| false,
+        "be" | "bs" | "hr" | "is" | "lt" | "lv" | "mk" | "ru" | "sr" | "uk" => {
+            |n| n % 10 == 1 && n % 100 != 11
+        }
+        "fr" | "hi" | "mg" | "ml" | "mr-IN" | "or" | "pa" | "tl" => |n| n <= 1,
+        "gd" => |n| n == 1 || n == 11,
+        "hsb" | "sl" => |n| n % 100 == 1,
+        _ => return None,
+    })
+}
+
+/// True when `node` is a plural in both locales, so i18n can do without a `"0"`
+/// or `"1"` in it. The `one` and `other` tell a base plural from a map of codes,
+/// such as `{'0': …, '1': …, other: …}`.
+pub fn explicit_forms_optional(node: &str, base: &LocaleTree, locale: &LocaleTree) -> bool {
+    base.is_plural_node(node)
+        && ["one", "other"]
+            .iter()
+            .all(|form| base.has_key(&format!("{node}.{form}")))
+        && locale.is_plural_node(node)
+}
+
 /// ref: missing_keys.rb#alternate_locale_from — `pt-br` also tries `pt-BR`.
 fn alternate_locale(locale: &str) -> String {
     match locale.split_once('-') {
@@ -123,6 +165,27 @@ mod tests {
         assert!(plural_suffix("0"));
         assert!(plural_suffix("1"));
         assert!(!plural_suffix("title"));
+    }
+
+    #[test]
+    fn one_counts_match_rails_i18n() {
+        let first = |locale| one_counts(locale).into_iter().take(3).collect::<Vec<_>>();
+        for locale in ["be", "bs", "hr", "is", "lt", "lv", "mk", "ru", "sr", "uk"] {
+            assert_eq!(first(locale), [1, 21, 31], "{locale}");
+            assert_eq!(one_counts(locale).len(), 18, "{locale}");
+        }
+        for locale in ["fr", "fr-CA", "hi", "tl"] {
+            assert_eq!(one_counts(locale), [0, 1], "{locale}");
+        }
+        assert_eq!(one_counts("sl"), [1, 101]);
+        assert_eq!(one_counts("gd"), [1, 11]);
+        assert_eq!(one_counts("ja"), [] as [u32; 0]);
+        assert_eq!(one_counts("sr-Latn"), one_counts("sr"));
+        assert_eq!(one_counts("fr-be"), [0, 1]);
+        assert_eq!(one_counts("zh-cn"), [] as [u32; 0]);
+        for locale in ["en", "de", "ar", "pl", "cs", "ro", "sq", "zh"] {
+            assert_eq!(one_counts(locale), [1], "{locale}");
+        }
     }
 
     #[test]

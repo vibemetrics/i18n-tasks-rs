@@ -767,6 +767,253 @@ fn unused_honours_ignore_unused_and_the_derived_patterns() {
     assert_eq!(keys, vec!["plain"]);
 }
 
+/// Rows of `check-consistent-interpolations` for one plural node `n`, English
+/// against one other locale, as `(key, base_form, one_counts)`.
+fn plural_rows(en: &str, locale: &str, forms: &str) -> Vec<(String, Option<String>, Vec<u32>)> {
+    static PROJECTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = PROJECTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let p = Project::new(&format!("plural-one-{n}"));
+    let node = |forms: &str| format!("  n: {{{forms}}}\n");
+    p.write("config/locales/en.yml", &format!("en:\n{}", node(en)))
+        .write(
+            &format!("config/locales/{locale}.yml"),
+            &format!("{locale}:\n{}", node(forms)),
+        );
+    let cfg = p.config(&BASIC_CONFIG.replace("[en, es]", &format!("[en, {locale}]")));
+    let store = Store::load(&cfg).unwrap();
+    interpolations::inconsistent(&cfg, &store, &store.locales)
+        .rows
+        .into_iter()
+        .map(|row| match row.reason {
+            Some(Reason::Interpolations {
+                base_form,
+                one_counts,
+                ..
+            }) => (
+                row.key,
+                base_form.map(ToString::to_string),
+                one_counts.into_iter().take(3).collect(),
+            ),
+            other => panic!("{other:?}"),
+        })
+        .collect()
+}
+
+fn fault(key: &str, base_form: &str, one_counts: &[u32]) -> (String, Option<String>, Vec<u32>) {
+    (key.into(), Some(base_form.into()), one_counts.to_vec())
+}
+
+const EN_DAYS: &str = "one: 'Day (%{r})', other: '%{count} days (%{r})'";
+
+#[test]
+fn a_one_that_names_only_1_follows_either_english_form() {
+    for one in ["Tag (%{r})", "%{count} Tag (%{r})"] {
+        let forms = format!("one: '{one}', other: '%{{count}} Tage (%{{r}})'");
+        assert_eq!(plural_rows(EN_DAYS, "de", &forms), vec![]);
+    }
+    let counted = "one: '%{count} day (%{r})', other: '%{count} days (%{r})'";
+    let dropped = "one: 'Tag (%{r})', other: '%{count} Tage (%{r})'";
+    assert_eq!(plural_rows(counted, "de", dropped), vec![]);
+    let lost = "one: 'Tag', other: '%{count} Tage (%{r})'";
+    assert_eq!(
+        plural_rows(EN_DAYS, "de", lost),
+        vec![fault("n.one", "one", &[1])]
+    );
+}
+
+#[test]
+fn a_one_that_names_more_than_1_needs_the_variables_of_english_other() {
+    let dropped = "one: 'x (%{r})', other: '%{count} x (%{r})'";
+    let kept = "one: '%{count} x (%{r})', other: '%{count} x (%{r})'";
+    for (locale, counts) in [
+        ("ru", &[1, 21, 31][..]),
+        ("is", &[1, 21, 31]),
+        ("sl", &[1, 101]),
+        ("fr", &[0, 1]),
+    ] {
+        assert_eq!(
+            plural_rows(EN_DAYS, locale, dropped),
+            vec![fault("n.one", "other", counts)]
+        );
+        assert_eq!(plural_rows(EN_DAYS, locale, kept), vec![], "{locale}");
+    }
+}
+
+#[test]
+fn a_zero_form_takes_0_from_a_french_one() {
+    for zero in ["zero", "'0'"] {
+        let forms = format!(
+            "{zero}: 'Rien (%{{r}})', one: 'Jour (%{{r}})', other: '%{{count}} x (%{{r}})'"
+        );
+        assert_eq!(plural_rows(EN_DAYS, "fr", &forms), vec![], "{zero}");
+    }
+}
+
+#[test]
+fn an_explicit_1_names_only_1_in_every_locale() {
+    let one_and_other = "one: '%{count} x (%{r})', other: '%{count} x (%{r})'";
+    let node = |explicit: &str| format!("'1': '{explicit}', {one_and_other}");
+    assert_eq!(plural_rows(EN_DAYS, "ru", &node("x (%{r})")), vec![]);
+    assert_eq!(
+        plural_rows(EN_DAYS, "ru", &node("x")),
+        vec![fault("n.1", "one", &[1])]
+    );
+}
+
+#[test]
+fn an_explicit_0_names_only_0_and_follows_english_other() {
+    let node = |explicit: &str| {
+        format!("'0': '{explicit}', one: 'x (%{{r}})', other: '%{{count}} x (%{{r}})'")
+    };
+    for explicit in ["Rien (%{r})", "%{count} x (%{r})"] {
+        assert_eq!(plural_rows(EN_DAYS, "fr", &node(explicit)), vec![]);
+    }
+    assert_eq!(
+        plural_rows(EN_DAYS, "fr", &node("Rien %{typo}")),
+        vec![fault("n.0", "other", &[0])]
+    );
+}
+
+#[test]
+fn an_explicit_form_follows_the_same_english_form_when_english_has_it() {
+    let en = "'1': 'Only %{name}', one: '%{count} x', other: '%{count} x'";
+    let node =
+        |explicit: &str| format!("'1': '{explicit}', one: '%{{count}} x', other: '%{{count}} x'");
+    assert_eq!(plural_rows(en, "de", &node("Nur %{name}")), vec![]);
+    assert_eq!(
+        plural_rows(en, "de", &node("Nur")),
+        vec![("n.1".to_string(), None, vec![])]
+    );
+}
+
+#[test]
+fn an_explicit_1_takes_1_from_a_french_one() {
+    let node =
+        |one: &str| format!("'1': 'x (%{{r}})', one: '{one}', other: '%{{count}} x (%{{r}})'");
+    assert_eq!(plural_rows(EN_DAYS, "fr", &node("Rien (%{r})")), vec![]);
+    assert_eq!(
+        plural_rows(EN_DAYS, "fr", &node("Rien")),
+        vec![fault("n.one", "other", &[0])]
+    );
+}
+
+#[test]
+fn a_one_beside_an_explicit_1_is_still_checked_where_it_names_nothing_else() {
+    let forms = "'1': 'x (%{r})', one: 'x', other: '%{count} x (%{r})'";
+    assert_eq!(
+        plural_rows(EN_DAYS, "de", forms),
+        vec![fault("n.one", "one", &[1])]
+    );
+}
+
+#[test]
+fn an_explicit_0_may_follow_an_english_zero() {
+    let en = "zero: 'None', one: 'x (%{r})', other: '%{count} x (%{r})'";
+    let de = "'0': 'Keine', one: 'x (%{r})', other: '%{count} x (%{r})'";
+    assert_eq!(plural_rows(en, "de", de), vec![]);
+}
+
+#[test]
+fn a_map_that_has_other_keys_beside_one_and_other_is_not_a_plural() {
+    let map = "one: 'x %{name}', other: 'y', title: 'z'";
+    assert_eq!(plural_rows(map, "ru", map), vec![]);
+}
+
+#[test]
+fn an_empty_explicit_0_does_not_take_0_from_a_french_one() {
+    assert_eq!(
+        plural_rows(
+            EN_DAYS,
+            "fr",
+            "'0': , one: 'x (%{r})', other: '%{count} x (%{r})'"
+        ),
+        vec![fault("n.one", "other", &[0, 1])]
+    );
+}
+
+#[test]
+fn plural_rows_come_in_key_order() {
+    let en = "few: 'x', one: 'x', other: '%{count} x'";
+    let ru = "'0': '%{a}', '1': '%{a}', few: '%{a}', one: '%{a}', other: '%{a}'";
+    let keys: Vec<String> = plural_rows(en, "ru", ru).into_iter().map(|r| r.0).collect();
+    assert_eq!(keys, ["n.0", "n.1", "n.few", "n.one", "n.other"]);
+}
+
+#[test]
+fn a_locale_that_rails_i18n_does_not_know_follows_the_english_rule() {
+    assert_eq!(
+        plural_rows(EN_DAYS, "sq", "one: 'x', other: '%{count} x (%{r})'"),
+        vec![fault("n.one", "one", &[1])]
+    );
+}
+
+#[test]
+fn a_locale_without_a_one_category_has_no_one_to_judge() {
+    assert_eq!(
+        plural_rows(EN_DAYS, "ja", "one: 'x', other: '%{count} x (%{r})'"),
+        vec![]
+    );
+}
+
+#[test]
+fn keys_other_than_a_plural_one_keep_the_comparison_with_the_same_english_key() {
+    let row = |key: &str| (key.to_string(), None, vec![]);
+    assert_eq!(
+        plural_rows(EN_DAYS, "de", "one: 'x (%{r})', other: 'x (%{r})'"),
+        vec![row("n.other")]
+    );
+    assert_eq!(
+        plural_rows("one: 'x'", "de", "one: '%{count} x'"),
+        vec![row("n.one")]
+    );
+}
+
+#[test]
+fn an_explicit_1_that_only_one_locale_has_is_not_missing_in_a_plural() {
+    let p = Project::new("explicit-missing");
+    p.write(
+        "config/locales/en.yml",
+        "en:\n  n: {one: a, other: b}\n  only_en: {'1': a, one: a, other: b}\n  map: {'0': a}\n  codes: {'0': a, '1': b, other: c}\n  freq: {'2': m}\n",
+    )
+    .write(
+        "config/locales/es.yml",
+        "es:\n  n: {'0': z, '1': a, one: a, other: b}\n  only_en: {one: a, other: b}\n  map: {'0': a, '1': b}\n  codes: {'0': a, other: c}\n  freq: {'1': w, '2': m}\n",
+    );
+    let cfg = p.config(BASIC_CONFIG);
+    let store = Store::load(&cfg).unwrap();
+    let used = UsedKeys::scan(&cfg).unwrap();
+    let rows: Vec<(String, String)> =
+        missing::report(&cfg, &store, &used, &store.locales, &[MissingType::Diff])
+            .rows
+            .into_iter()
+            .map(|r| (r.locale, r.key))
+            .collect();
+    assert_eq!(
+        rows,
+        vec![
+            ("es".into(), "codes.1".into()),
+            ("en".into(), "freq.1".into()),
+            ("en".into(), "map.1".into())
+        ]
+    );
+}
+
+#[test]
+fn an_explicit_1_of_a_used_plural_is_not_unused() {
+    let p = Project::new("explicit-unused");
+    p.write("app/a.rb", "t('n', count: 1)\n")
+        .write("config/locales/en.yml", "en:\n  n: {one: a, other: b}\n")
+        .write(
+            "config/locales/es.yml",
+            "es:\n  n: {'0': z, '1': a, one: a, other: b}\n",
+        );
+    let cfg = p.config(BASIC_CONFIG);
+    let store = Store::load(&cfg).unwrap();
+    let used = UsedKeys::scan(&cfg).unwrap();
+    let report = unused::report(&cfg, &store, &used, &store.locales);
+    assert!(report.rows.is_empty(), "{:?}", report.rows);
+}
+
 /// `ignore_inconsistent_interpolations` takes a key out of that check.
 #[test]
 fn inconsistent_interpolations_honours_its_ignore_list() {
@@ -805,7 +1052,9 @@ fn inconsistent_interpolations_honours_its_ignore_list() {
         Some(Reason::Interpolations {
             variables: vec!["%{x}".into()],
             base_locale: "en".into(),
+            base_form: None,
             base_variables: vec![],
+            one_counts: vec![],
         })
     );
 }

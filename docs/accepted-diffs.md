@@ -318,7 +318,8 @@ its reason as a tagged object rather than as the sentence the table prints:
 
 The five `type` values are `used`, `diff` and `plural` for `missing`,
 `interpolations` for `check-consistent-interpolations` and `reserved` for
-`check-reserved-interpolations`. `unused` rows carry no reason at all, and the
+`check-reserved-interpolations`. An `interpolations` reason of a `one`, `"0"`
+or `"1"` form can also have `base_form` and `one_counts` (entry 36). `unused` rows carry no reason at all, and the
 field is then absent. The text output is unchanged: the same sentences are
 rendered from the object.
 
@@ -879,3 +880,56 @@ data to the same files as the gem, in the emitter's quoting (B1). The rest:
 - It writes without `--write`, as the gem does: an exception to B8. A file
   that ends up empty is deleted only under `--allow-delete`, as for
   `normalize`.
+
+## 36. A plural `one` follows the locale's own rule, and an explicit `"1"` is accepted
+
+**Decision.** Mikko, 2026-12-20, Kysymys 757 "1", VIB-14846: the tool applies
+the per-locale `one` rule and accepts explicit `"1"` keys. MGR, 2026-12-21, as a
+consequence of Kysymys 757: `missing` accepts the explicit keys too, and they
+still go through the interpolation check.
+
+**Gem.** `interpolations.rb#inconsistent_interpolations` compares each key with
+the same base key. So a Russian `one`, "Каждый %{count} день", is reported
+against the English "Every day", although the Russian `one` also names 21, 31, …
+And `missing` reports an explicit `"1"` that only a translation has, because
+`plural_keys.rb#depluralize_key` does not fold `"0"` and `"1"` into their node.
+
+**Here, `check-consistent-interpolations` and `health`.** For each base
+plural node that has a `one` and an `other`:
+
+- Where the locale's `one` names only the number 1 (de, fi, ar, pl, …), it can
+  have the variables of the base `one`, those of the base `other`, or those of
+  the base `one` without `%{count}`.
+- Where `one` names more counts, it must have the variables of the base `other`.
+  These locales are be, bs, hr, is, lt, lv, mk, ru, sr, uk (21, 31, …), hsb and
+  sl (101), gd (11), and fr, hi, mg, ml, mr-IN, or, pa, tl (0).
+- A `zero` form, or a `"0"` that is not empty, takes 0 from `one` in the
+  locale's node, because i18n uses that form first. So a French `one` beside it
+  names only the number 1. i18n marks the `zero` shortcut as deprecated
+  (ruby-i18n#629). If i18n removes it, the exemption for `zero` must go too.
+- A `"1"` that is not empty takes 1 from `one` in the same way. A `one` that
+  then names nothing is still held to the number 1.
+- A locale whose rule has no `one` (ja, …) gets no check of `one`.
+- A regional locale that rails-i18n has no rule for (sr-Latn, fr-BE) uses the
+  rule of its language. Any other locale without a rule (fil, sq, zh) uses the
+  English one. i18n's fallbacks do the same.
+
+An explicit `"0"` or `"1"` that the base does not have is checked where
+`missing` accepts it (below). It names one number only, in every locale:
+
+- `"1"` follows the same rule as a `one` that names only the number 1.
+- `"0"` follows the base `other`, with or without `%{count}`, or the base `zero`.
+
+All other keys keep the gem's comparison: also a `one` with no base plural, and
+a `"0"` or `"1"` that the base has.
+
+The rules are those of rails-i18n 8.1.2 (`plural.rs#one_counts`). A row found by
+the rules above has two more fields in `reason`: `base_form`, the base form it
+was compared with, and `one_counts`, the counts up to 200 that the form names.
+The text output names the base form too: `ru has no variables, en other has
+%{count}`. The text of all other rows does not change.
+
+**Here, `missing` and `translate-missing`.** A `"0"` or `"1"` is not reported
+when its node is a plural node in both locales, and the base node has a `one`
+and an `other`. In any other node, such as `{'1': Weekly, '2': Monthly}` or a map
+of codes `{'0': …, '1': …, other: …}`, it is reported as before.
