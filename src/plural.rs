@@ -110,13 +110,15 @@ fn one_rule(locale: &str) -> Option<fn(u32) -> bool> {
     })
 }
 
-/// True when i18n can do without a `"0"` or `"1"` in `node`, because both
-/// locales have it as a plural with an `other`. The `other` tells a plural from
-/// a plain map whose keys are `0` and `1`.
-pub fn explicit_forms_optional(node: &str, a: &LocaleTree, b: &LocaleTree) -> bool {
-    [a, b]
-        .iter()
-        .all(|tree| tree.is_plural_node(node) && tree.has_key(&format!("{node}.other")))
+/// True when `node` is a plural in both locales, so i18n can do without a `"0"`
+/// or `"1"` in it. The `one` and `other` tell a base plural from a map of codes,
+/// such as `{'0': …, '1': …, other: …}`.
+pub fn explicit_forms_optional(node: &str, base: &LocaleTree, locale: &LocaleTree) -> bool {
+    base.is_plural_node(node)
+        && ["one", "other"]
+            .iter()
+            .all(|form| base.has_key(&format!("{node}.{form}")))
+        && locale.is_plural_node(node)
 }
 
 /// ref: missing_keys.rb#alternate_locale_from — `pt-br` also tries `pt-BR`.

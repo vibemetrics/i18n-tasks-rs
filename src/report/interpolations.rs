@@ -141,7 +141,7 @@ pub fn inconsistent(cfg: &Config, store: &Store, locales: &[String]) -> Interpol
         let (node, form) = leaf.key.rsplit_once('.').unwrap_or(("", &leaf.key));
         let plural = BasePlural::at(base_tree, node);
         match (&plural, form) {
-            (Some(plural), "one") if plural.one.is_some() => {
+            (Some(plural), "one") => {
                 check(&leaf.key, &|locale, tree, vars| {
                     plural.fault(vars, counts_of_one(locale, tree, node))
                 });
@@ -187,17 +187,22 @@ struct Fault {
     counts: Vec<u32>,
 }
 
-/// The variables of a base node that has an `other`.
+/// The variables of a base plural node that has a `one` and an `other`.
 struct BasePlural<'a> {
-    one: Option<Vars<'a>>,
+    zero: Option<Vars<'a>>,
+    one: Vars<'a>,
     other: Vars<'a>,
 }
 
 impl<'a> BasePlural<'a> {
     fn at(tree: &'a LocaleTree, node: &str) -> Option<Self> {
+        if !tree.is_plural_node(node) {
+            return None;
+        }
         let form = |form: &str| string_at(tree, &format!("{node}.{form}")).map(variable_set);
         Some(Self {
-            one: form("one"),
+            zero: form("zero"),
+            one: form("one")?,
             other: form("other")?,
         })
     }
@@ -207,14 +212,15 @@ impl<'a> BasePlural<'a> {
     /// A form that names one number only may leave `%{count}` to the grammar.
     /// A form that names more counts stands where the base locale says `other`.
     fn fault(&self, vars: &Vars, counts: Vec<u32>) -> Option<Fault> {
-        let (base_form, base_vars) = match (&counts[..], &self.one) {
-            ([], _) => return None,
-            ([1], Some(one)) => ("one", one),
+        let (base_form, base_vars) = match counts[..] {
+            [] => return None,
+            [1] => ("one", &self.one),
             _ => ("other", &self.other),
         };
         let without_count = || base_vars.iter().filter(|v| **v != COUNT);
         let accepted = *vars == self.other
             || vars == base_vars
+            || counts == [0] && self.zero.as_ref() == Some(vars)
             || counts.len() == 1 && vars.iter().eq(without_count());
         (!accepted).then(|| Fault {
             base_form: Some(base_form),
@@ -224,17 +230,22 @@ impl<'a> BasePlural<'a> {
     }
 }
 
-/// i18n answers a count of 0 from a `zero` form, even an empty one, or from a
-/// `"0"` that is not empty, before it asks the plural rule. It marks the `zero`
-/// shortcut as deprecated (ruby-i18n#629); if i18n removes it, `zero` must go
-/// from here too.
+/// i18n answers a count of 0 from a `zero` form, even an empty one, and a count
+/// of 0 or 1 from a `"0"` or `"1"` that is not empty, before it asks the plural
+/// rule. It marks the `zero` shortcut as deprecated (ruby-i18n#629); if i18n
+/// removes it, `zero` must go from here too.
 fn counts_of_one(locale: &str, tree: &LocaleTree, node: &str) -> Vec<u32> {
+    let explicit = |form: &str| {
+        tree.get(&format!("{node}.{form}"))
+            .is_some_and(|leaf| !matches!(leaf.value, Value::Nil))
+    };
     let mut counts = one_counts(locale);
-    let explicit = tree.get(&format!("{node}.0"));
-    if tree.has_key(&format!("{node}.zero"))
-        || explicit.is_some_and(|leaf| !matches!(leaf.value, Value::Nil))
-    {
+    if tree.has_key(&format!("{node}.zero")) || explicit("0") {
         counts.retain(|&n| n != 0);
+    }
+    // A `one` that no count reaches any more is still held to the number 1.
+    if counts != [1] && explicit("1") {
+        counts.retain(|&n| n != 1);
     }
     counts
 }

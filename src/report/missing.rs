@@ -52,18 +52,26 @@ pub(crate) fn diff_leaves<'s>(
 ) -> impl Iterator<Item = (String, &'s Leaf)> {
     let base = store.tree(&store.base_locale);
     let target = store.tree(locale);
+    let base_is_target = locale == store.base_locale;
     source.sorted_keys().into_iter().filter_map(move |leaf| {
-        if target.is_some_and(|target| optional_explicit_form(&leaf.key, source, target)) {
-            return None;
+        if let Some(target) = target {
+            let (base, other) = if base_is_target {
+                (target, source)
+            } else {
+                (source, target)
+            };
+            if optional_explicit_form(&leaf.key, base, other) {
+                return None;
+            }
         }
         let key = depluralize_key(&leaf.key, Some(source), base);
         locale_key_missing(store, ignore, locale, &key).then_some((key, leaf))
     })
 }
 
-fn optional_explicit_form(key: &str, source: &LocaleTree, target: &LocaleTree) -> bool {
+fn optional_explicit_form(key: &str, base: &LocaleTree, other: &LocaleTree) -> bool {
     key.rsplit_once('.').is_some_and(|(node, form)| {
-        EXPLICIT_0_1.contains(&form) && explicit_forms_optional(node, source, target)
+        EXPLICIT_0_1.contains(&form) && explicit_forms_optional(node, base, other)
     })
 }
 

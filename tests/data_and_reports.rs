@@ -887,13 +887,36 @@ fn an_explicit_form_follows_the_same_english_form_when_english_has_it() {
 }
 
 #[test]
-fn an_explicit_1_follows_english_other_when_english_has_no_one() {
-    let node = |explicit: &str| format!("'1': '{explicit}', other: '%{{count}} x'");
-    assert_eq!(plural_rows("other: '%{count} x'", "ja", &node("x")), vec![]);
+fn an_explicit_1_takes_1_from_a_french_one() {
+    let node =
+        |one: &str| format!("'1': 'x (%{{r}})', one: '{one}', other: '%{{count}} x (%{{r}})'");
+    assert_eq!(plural_rows(EN_DAYS, "fr", &node("Rien (%{r})")), vec![]);
     assert_eq!(
-        plural_rows("other: '%{count} x'", "ja", &node("x %{typo}")),
-        vec![fault("n.1", "other", &[1])]
+        plural_rows(EN_DAYS, "fr", &node("Rien")),
+        vec![fault("n.one", "other", &[0])]
     );
+}
+
+#[test]
+fn a_one_beside_an_explicit_1_is_still_checked_where_it_names_nothing_else() {
+    let forms = "'1': 'x (%{r})', one: 'x', other: '%{count} x (%{r})'";
+    assert_eq!(
+        plural_rows(EN_DAYS, "de", forms),
+        vec![fault("n.one", "one", &[1])]
+    );
+}
+
+#[test]
+fn an_explicit_0_may_follow_an_english_zero() {
+    let en = "zero: 'None', one: 'x (%{r})', other: '%{count} x (%{r})'";
+    let de = "'0': 'Keine', one: 'x (%{r})', other: '%{count} x (%{r})'";
+    assert_eq!(plural_rows(en, "de", de), vec![]);
+}
+
+#[test]
+fn a_map_that_has_other_keys_beside_one_and_other_is_not_a_plural() {
+    let map = "one: 'x %{name}', other: 'y', title: 'z'";
+    assert_eq!(plural_rows(map, "ru", map), vec![]);
 }
 
 #[test]
@@ -950,11 +973,11 @@ fn an_explicit_1_that_only_one_locale_has_is_not_missing_in_a_plural() {
     let p = Project::new("explicit-missing");
     p.write(
         "config/locales/en.yml",
-        "en:\n  n: {one: a, other: b}\n  only_en: {'1': a, one: a, other: b}\n  map: {'0': a}\n  freq: {'2': m}\n",
+        "en:\n  n: {one: a, other: b}\n  only_en: {'1': a, one: a, other: b}\n  map: {'0': a}\n  codes: {'0': a, '1': b, other: c}\n  freq: {'2': m}\n",
     )
     .write(
         "config/locales/es.yml",
-        "es:\n  n: {'0': z, '1': a, one: a, other: b}\n  only_en: {one: a, other: b}\n  map: {'0': a, '1': b}\n  freq: {'1': w, '2': m}\n",
+        "es:\n  n: {'0': z, '1': a, one: a, other: b}\n  only_en: {one: a, other: b}\n  map: {'0': a, '1': b}\n  codes: {'0': a, other: c}\n  freq: {'1': w, '2': m}\n",
     );
     let cfg = p.config(BASIC_CONFIG);
     let store = Store::load(&cfg).unwrap();
@@ -968,6 +991,7 @@ fn an_explicit_1_that_only_one_locale_has_is_not_missing_in_a_plural() {
     assert_eq!(
         rows,
         vec![
+            ("es".into(), "codes.1".into()),
             ("en".into(), "freq.1".into()),
             ("en".into(), "map.1".into())
         ]
