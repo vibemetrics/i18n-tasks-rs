@@ -7,7 +7,7 @@
 //! those files hold lambdas (`missing_keys.rb:90-93`). The table below is the
 //! same data, extracted from rails-i18n 8.0.2, as static text.
 
-use crate::data::load::LocaleTree;
+use crate::data::load::{LocaleTree, Value};
 use crate::keys::{last_key_part, parent_key};
 
 /// ref: plural_keys.rb#CLDR_CATEGORY_KEYS
@@ -112,12 +112,14 @@ fn one_rule(locale: &str) -> Option<fn(u32) -> bool> {
 
 /// True when `node` is a plural in both locales, so i18n can do without a `"0"`
 /// or `"1"` in it. The `one` and `other` tell a base plural from a map of codes,
-/// such as `{'0': …, '1': …, other: …}`.
+/// such as `{'0': …, '1': …, other: …}`. They must be strings, because the
+/// interpolation check compares the explicit form with them.
 pub fn explicit_forms_optional(node: &str, base: &LocaleTree, locale: &LocaleTree) -> bool {
     base.is_plural_node(node)
-        && ["one", "other"]
-            .iter()
-            .all(|form| base.has_key(&format!("{node}.{form}")))
+        && ["one", "other"].iter().all(|form| {
+            base.get(&format!("{node}.{form}"))
+                .is_some_and(|leaf| matches!(leaf.value, Value::Str(_)))
+        })
         && locale.is_plural_node(node)
 }
 

@@ -319,9 +319,10 @@ its reason as a tagged object rather than as the sentence the table prints:
 The five `type` values are `used`, `diff` and `plural` for `missing`,
 `interpolations` for `check-consistent-interpolations` and `reserved` for
 `check-reserved-interpolations`. An `interpolations` reason of a `one`, `"0"`
-or `"1"` form can also have `base_form` and `one_counts` (entry 36). `unused` rows carry no reason at all, and the
-field is then absent. The text output is unchanged: the same sentences are
-rendered from the object.
+or `"1"` form can also have `base_form` and `one_counts` (entry 36). `unused`
+rows carry no reason at all, and the field is then absent. The text output
+renders the gem's sentences from the object; entry 36 adds the base form to one
+of them.
 
 ## 14. One Prism parse per ERB file — performance, same keys
 
@@ -886,13 +887,28 @@ data to the same files as the gem, in the emitter's quoting (B1). The rest:
 **Decision.** Mikko, 2026-12-20, Kysymys 757 "1", VIB-14846: the tool applies
 the per-locale `one` rule and accepts explicit `"1"` keys. MGR, 2026-12-21, as a
 consequence of Kysymys 757: `missing` accepts the explicit keys too, and they
-still go through the interpolation check.
+still go through the interpolation check. Mikko approved the merge of both
+(Kysymys 784 "1").
 
-**Gem.** `interpolations.rb#inconsistent_interpolations` compares each key with
-the same base key. So a Russian `one`, "Каждый %{count} день", is reported
+**Gem 1.1.2**, the version this port was compared with.
+`interpolations.rb#inconsistent_interpolations` compares each key with the same
+base key. So a Russian `one`, "Каждый %{count} день", is reported
 against the English "Every day", although the Russian `one` also names 21, 31, …
 And `missing` reports an explicit `"1"` that only a translation has, because
 `plural_keys.rb#depluralize_key` does not fold `"0"` and `"1"` into their node.
+
+**Gem 1.2.1** has a plural rule of its own (`#inconsistent_plural_forms`), which
+also reads the counts of each form from rails-i18n. It is not ported. It differs
+from the rule here:
+
+- It checks every plural form, also those that the base does not have: a Russian
+  `few` or `many` that loses or misspells a variable is reported there, not here.
+- A form follows the same base form, apart from `%{count}`. Here a `one` that
+  names only the number 1 can follow the base `other` too.
+- A form can use the variables of any base form. Here it must have exactly the
+  variables of the form that it follows, apart from `%{count}`.
+- An ignore rule on the node also covers its forms. Here the rule must match the
+  form.
 
 **Here, `check-consistent-interpolations` and `health`.** For each base
 plural node that has a `one` and an `other`:
@@ -907,8 +923,10 @@ plural node that has a `one` and an `other`:
   locale's node, because i18n uses that form first. So a French `one` beside it
   names only the number 1. i18n marks the `zero` shortcut as deprecated
   (ruby-i18n#629). If i18n removes it, the exemption for `zero` must go too.
-- A `"1"` that is not empty takes 1 from `one` in the same way. A `one` that
-  then names nothing is still held to the number 1.
+- A `"1"` that is not empty takes 1 from `one` in the same way. So a French `one`
+  beside it names only 0, and can follow the base `other` without `%{count}`,
+  while a Slovenian one still names 101, 201, … and needs `%{count}`. A `one`
+  that then names nothing is still held to the number 1.
 - A locale whose rule has no `one` (ja, …) gets no check of `one`.
 - A regional locale that rails-i18n has no rule for (sr-Latn, fr-BE) uses the
   rule of its language. Any other locale without a rule (fil, sq, zh) uses the
@@ -931,5 +949,5 @@ The text output names the base form too: `ru has no variables, en other has
 
 **Here, `missing` and `translate-missing`.** A `"0"` or `"1"` is not reported
 when its node is a plural node in both locales, and the base node has a `one`
-and an `other`. In any other node, such as `{'1': Weekly, '2': Monthly}` or a map
+and an `other` that are strings. In any other node, such as `{'1': Weekly, '2': Monthly}` or a map
 of codes `{'0': …, '1': …, other: …}`, it is reported as before.

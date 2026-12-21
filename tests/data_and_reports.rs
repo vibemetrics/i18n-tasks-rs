@@ -907,6 +907,80 @@ fn a_one_beside_an_explicit_1_is_still_checked_where_it_names_nothing_else() {
 }
 
 #[test]
+fn a_one_beside_an_explicit_1_keeps_the_number_where_it_names_more() {
+    for (locale, counts) in [("ru", &[21, 31, 41][..]), ("sl", &[101]), ("gd", &[11])] {
+        let forms = "'1': 'x (%{r})', one: 'x (%{r})', other: '%{count} x (%{r})'";
+        assert_eq!(
+            plural_rows(EN_DAYS, locale, forms),
+            vec![fault("n.one", "other", counts)]
+        );
+    }
+}
+
+#[test]
+fn an_explicit_0_that_i18n_skips_does_not_take_0_from_a_french_one() {
+    let forms = "'0': false, one: 'x (%{r})', other: '%{count} x (%{r})'";
+    assert_eq!(
+        plural_rows(EN_DAYS, "fr", forms),
+        vec![fault("n.one", "other", &[0, 1])]
+    );
+}
+
+#[test]
+fn an_explicit_1_is_missing_where_the_english_forms_cannot_judge_it() {
+    let p = Project::new("explicit-no-text");
+    p.write(
+        "config/locales/en.yml",
+        "en:\n  a: {one: , other: b}\n  c: {one: a, other: }\n",
+    )
+    .write(
+        "config/locales/es.yml",
+        "es:\n  a: {'1': x, one: a, other: b}\n  c: {'1': x, one: a, other: b}\n",
+    );
+    let cfg = p.config(BASIC_CONFIG);
+    let store = Store::load(&cfg).unwrap();
+    let used = UsedKeys::scan(&cfg).unwrap();
+    let keys: Vec<String> =
+        missing::report(&cfg, &store, &used, &store.locales, &[MissingType::Diff])
+            .rows
+            .into_iter()
+            .map(|r| r.key)
+            .collect();
+    assert_eq!(keys, ["a.1", "c.1"]);
+}
+
+#[test]
+fn a_plural_one_row_names_the_english_form_in_its_text_and_json() {
+    let p = Project::new("plural-one-text");
+    p.write(
+        "config/locales/en.yml",
+        "en:\n  n: {one: 'Day', other: '%{count} days'}\n",
+    )
+    .write(
+        "config/locales/fr.yml",
+        "fr:\n  n: {one: 'Jour', other: '%{count} jours'}\n",
+    );
+    let cfg = p.config(&BASIC_CONFIG.replace("[en, es]", "[en, fr]"));
+    let store = Store::load(&cfg).unwrap();
+    let report = interpolations::inconsistent(&cfg, &store, &store.locales);
+    assert_eq!(
+        report.rows[0].details(),
+        "fr has no variables, en other has %{count}"
+    );
+    assert_eq!(
+        serde_json::to_value(&report.rows[0].reason).unwrap(),
+        serde_json::json!({
+            "type": "interpolations",
+            "variables": [],
+            "base_locale": "en",
+            "base_form": "other",
+            "base_variables": ["%{count}"],
+            "one_counts": [0, 1],
+        })
+    );
+}
+
+#[test]
 fn an_explicit_0_may_follow_an_english_zero() {
     let en = "zero: 'None', one: 'x (%{r})', other: '%{count} x (%{r})'";
     let de = "'0': 'Keine', one: 'x (%{r})', other: '%{count} x (%{r})'";
