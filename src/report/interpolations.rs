@@ -209,8 +209,9 @@ impl<'a> BasePlural<'a> {
 
     /// Why a form with `vars` cannot stand for `counts`.
     ///
-    /// A form that names one number only may leave `%{count}` to the grammar.
-    /// A form that names more counts stands where the base locale says `other`.
+    /// A form that names only 0 or only 1 may leave `%{count}` to the grammar.
+    /// Any other stands where the base locale says `other`: also a lone 101 in
+    /// `counts`, which stands for 201, 301, … too.
     fn fault(&self, vars: &Vars, counts: Vec<u32>) -> Option<Fault> {
         let (base_form, base_vars) = match counts[..] {
             [] => return None,
@@ -221,7 +222,7 @@ impl<'a> BasePlural<'a> {
         let accepted = *vars == self.other
             || vars == base_vars
             || counts == [0] && self.zero.as_ref() == Some(vars)
-            || counts.len() == 1 && vars.iter().eq(without_count());
+            || matches!(counts[..], [0 | 1]) && vars.iter().eq(without_count());
         (!accepted).then(|| Fault {
             base_form: Some(base_form),
             base_variables: owned(base_vars),
@@ -231,13 +232,13 @@ impl<'a> BasePlural<'a> {
 }
 
 /// i18n answers a count of 0 from a `zero` form, even an empty one, and a count
-/// of 0 or 1 from a `"0"` or `"1"` that is not empty, before it asks the plural
-/// rule. It marks the `zero` shortcut as deprecated (ruby-i18n#629); if i18n
+/// of 0 or 1 from a `"0"` or `"1"` that is not empty or false, before it asks
+/// the plural rule. It marks the `zero` shortcut as deprecated (ruby-i18n#629); if i18n
 /// removes it, `zero` must go from here too.
 fn counts_of_one(locale: &str, tree: &LocaleTree, node: &str) -> Vec<u32> {
     let explicit = |form: &str| {
         tree.get(&format!("{node}.{form}"))
-            .is_some_and(|leaf| !matches!(leaf.value, Value::Nil))
+            .is_some_and(|leaf| !matches!(leaf.value, Value::Nil | Value::Bool(false)))
     };
     let mut counts = one_counts(locale);
     if tree.has_key(&format!("{node}.zero")) || explicit("0") {
